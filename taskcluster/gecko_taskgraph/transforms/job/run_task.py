@@ -19,7 +19,7 @@ from taskgraph.util.schema import (
 )
 from taskgraph.util.yaml import load_yaml
 
-from gecko_taskgraph.transforms.job import run_job_using
+from gecko_taskgraph.transforms.job import get_platform, run_job_using
 from gecko_taskgraph.transforms.job.common import (
     add_tooltool,
     clone_type,
@@ -135,6 +135,56 @@ worker_defaults = {
 
 load_yaml = functools.cache(load_yaml)
 
+RESOURCE_USAGE_ARTIFACT = "public/profile_run-task-resource-usage.json"
+
+# abi3 wheels, which work with any python 3 version run-task may run with,
+# keyed by the platform of that python, as determined in run-task.
+PSUTIL_WHEELS = {
+    "linux-x86_64": (
+        "https://files.pythonhosted.org/packages/b5/70/5d8df3b09e25bce090399cf48e452d25c935ab72dad19406c77f4e828045/psutil-7.2.2-cp36-abi3-manylinux2010_x86_64.manylinux_2_12_x86_64.manylinux_2_28_x86_64.whl",
+        "076a2d2f923fd4821644f5ba89f059523da90dc9014e85f8e45a5774ca5bc6f9",
+    ),
+    "linux-aarch64": (
+        "https://files.pythonhosted.org/packages/63/65/37648c0c158dc222aba51c089eb3bdfa238e621674dc42d48706e639204f/psutil-7.2.2-cp36-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl",
+        "b0726cecd84f9474419d67252add4ac0cd9811b04d61123054b9fb6f57df6e9e",
+    ),
+    "macosx-x86_64": (
+        "https://files.pythonhosted.org/packages/e7/36/5ee6e05c9bd427237b11b3937ad82bb8ad2752d72c6969314590dd0c2f6e/psutil-7.2.2-cp36-abi3-macosx_10_9_x86_64.whl",
+        "ed0cace939114f62738d808fdcecd4c869222507e266e574799e9c0faa17d486",
+    ),
+    "macosx-arm64": (
+        "https://files.pythonhosted.org/packages/80/c4/f5af4c1ca8c1eeb2e92ccca14ce8effdeec651d5ab6053c589b074eda6e1/psutil-7.2.2-cp36-abi3-macosx_11_0_arm64.whl",
+        "1a7b04c10f32cc88ab39cbf606e117fd74721c831c98a27dc04578deb0c16979",
+    ),
+    "win-amd64": (
+        "https://files.pythonhosted.org/packages/b4/90/e2159492b5426be0c1fef7acba807a03511f97c5f86b3caeda6ad92351a7/psutil-7.2.2-cp37-abi3-win_amd64.whl",
+        "eb7e81434c8d223ec4a219b5fc1c47d0417b12be7ea866e24fb5ad6e84b3d988",
+    ),
+    "win-arm64": (
+        "https://files.pythonhosted.org/packages/8c/c7/7bb2e321574b10df20cbde462a94e2b71d05f9bbda251ef27d104668306a/psutil-7.2.2-cp37-abi3-win_arm64.whl",
+        "8c233660f575a5a89e6d4cb65d9f938126312bca76d8fe087b947b3a1aaac9ee",
+    ),
+}
+
+# The wheels to provide on each worker platform. The system python on arm64
+# workers may run natively, or as x86_64 under emulation.
+PSUTIL_PLATFORMS = {
+    "linux64": ["linux-x86_64"],
+    "linux64-aarch64": ["linux-aarch64"],
+    "macosx64": ["macosx-x86_64"],
+    "macosx64-aarch64": ["macosx-arm64", "macosx-x86_64"],
+    "win64": ["win-amd64"],
+    "win64-aarch64": ["win-arm64", "win-amd64"],
+}
+
+
+def psutil_platforms(job):
+    platform = get_platform(job)
+    worker_type = job["worker-type"]
+    if platform == "win64" and ("aarch64" in worker_type or "-a64" in worker_type):
+        platform = "win64-aarch64"
+    return PSUTIL_PLATFORMS[platform]
+
 
 def script_url(config, script):
     if "MOZ_AUTOMATION" in os.environ and "TASK_ID" not in os.environ:
@@ -173,6 +223,15 @@ def docker_worker_run_task(config, job, taskdesc):
     command.extend(run_command)
     worker["command"] = command
 
+    if run_task_bin == "run-task-hg":
+        profile_path = "/builds/worker/run-task-resource-usage.json"
+        worker["env"]["RUN_TASK_RESOURCE_USAGE"] = profile_path
+        worker.setdefault("artifacts", []).append({
+            "name": RESOURCE_USAGE_ARTIFACT,
+            "path": profile_path,
+            "type": "file",
+        })
+
 
 @run_job_using(
     "generic-worker", "run-task", schema=RunTaskSchema, defaults=worker_defaults
@@ -206,6 +265,37 @@ def generic_worker_run_task(config, job, taskdesc):
         },
         "file": "./run-task",
     })
+
+    if run_task_bin == "run-task-hg":
+        worker["mounts"].append({
+            "content": {
+                "url": script_url(config, "run_task_resource_monitor.py"),
+            },
+            "file": "./run_task_resource_monitor.py",
+        })
+        worker["mounts"].append({
+            "content": {
+                "url": script_url(config, "resourcemonitor.py"),
+            },
+            "file": "./mozsystemmonitor/resourcemonitor.py",
+        })
+        for psutil_platform in psutil_platforms(job):
+            psutil_url, psutil_sha256 = PSUTIL_WHEELS[psutil_platform]
+            worker["mounts"].append({
+                "content": {
+                    "url": psutil_url,
+                    "sha256": psutil_sha256,
+                },
+                "directory": f"./resource-monitor-deps/{psutil_platform}",
+                "format": "zip",
+            })
+        profile_path = "run-task-resource-usage.json"
+        worker["env"]["RUN_TASK_RESOURCE_USAGE"] = profile_path
+        worker.setdefault("artifacts", []).append({
+            "name": RESOURCE_USAGE_ARTIFACT,
+            "path": profile_path,
+            "type": "file",
+        })
 
     if (
         job.get("fetches")

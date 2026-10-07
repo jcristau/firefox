@@ -20,6 +20,7 @@ RUN /usr/local/sbin/setup_packages.sh $TASKCLUSTER_ROOT_URL $DOCKER_IMAGE_PACKAG
       git \
       openssh-client \
       python3-pip \
+      python3-psutil \
       python3-requests \
       python3-zstandard \
       unzip \
@@ -28,6 +29,8 @@ RUN /usr/local/sbin/setup_packages.sh $TASKCLUSTER_ROOT_URL $DOCKER_IMAGE_PACKAG
 
 # %include taskcluster/scripts/run-task
 COPY topsrcdir/taskcluster/scripts/run-task /builds/worker/bin/run-task-hg
+# %include testing/mozbase/mozsystemmonitor/mozsystemmonitor/resourcemonitor.py
+COPY topsrcdir/testing/mozbase/mozsystemmonitor/mozsystemmonitor/resourcemonitor.py /builds/worker/bin/mozsystemmonitor/resourcemonitor.py
 
 # %include-run-task
 

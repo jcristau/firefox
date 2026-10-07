@@ -62,6 +62,8 @@ COPY --chown=worker topsrcdir/taskcluster/docker/recipes/dot-config /builds/work
 
 # %include taskcluster/scripts/run-task
 COPY topsrcdir/taskcluster/scripts/run-task /builds/worker/bin/run-task-hg
+# %include testing/mozbase/mozsystemmonitor/mozsystemmonitor/resourcemonitor.py
+COPY topsrcdir/testing/mozbase/mozsystemmonitor/mozsystemmonitor/resourcemonitor.py /builds/worker/bin/mozsystemmonitor/resourcemonitor.py
 
 # Setup upstream `run-task` and `fetch-content`
 # %include-run-task

@@ -744,6 +744,8 @@ class GenericMountContentSchema(Schema, forbid_unknown_fields=False, kw_only=Tru
     task_id: Optional[taskref_or_string_msgspec] = None
     # URL that supplies the content in response to an unauthenticated GET request.
     url: Optional[str] = None
+    # Required SHA256 of the content.
+    sha256: Optional[str] = None
 
 
 class GenericMountSchema(Schema, forbid_unknown_fields=False, kw_only=True):

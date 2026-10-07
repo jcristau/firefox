@@ -38,6 +38,8 @@ COPY topsrcdir/taskcluster/docker/recipes/hgrc /etc/mercurial/hgrc.d/mozilla.rc
 
 # %include taskcluster/scripts/run-task
 COPY topsrcdir/taskcluster/scripts/run-task /builds/worker/bin/run-task-hg
+# %include testing/mozbase/mozsystemmonitor/mozsystemmonitor/resourcemonitor.py
+COPY topsrcdir/testing/mozbase/mozsystemmonitor/mozsystemmonitor/resourcemonitor.py /builds/worker/bin/mozsystemmonitor/resourcemonitor.py
 
 # Setup upstream `run-task` and `fetch-content`
 # %include-run-task
