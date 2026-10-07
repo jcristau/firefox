@@ -1522,6 +1522,52 @@ class TestForwarding(unittest.TestCase):
         self.assertEqual(monitor.phases["phase (2)"], (1.0, 2.0))
         self.assertEqual(monitor.phases["phase (3)"], (3.0, 4.0))
 
+    def test_children_forward_path(self):
+        parent = SystemResourceMonitor(poll_interval=0.1)
+        self.assertIsNone(parent.children_forward_path)
+        parent.accept_forwarded(self.forward_path)
+        self.assertEqual(parent.children_forward_path, self.forward_path)
+
+        self.assertEqual(self._child().children_forward_path, self.forward_path)
+
+    def test_forward_to(self):
+        parent = SystemResourceMonitor(poll_interval=0.1)
+        parent.start()
+        parent.accept_forwarded(self.forward_path)
+
+        child = SystemResourceMonitor(forward_to=self.forward_path)
+        self.assertTrue(child.forwarding)
+        child.start()
+        start = time.monotonic()
+        child.record_marker("marker", start, start + 0.1, "text")
+        child.stop()
+        parent.stop()
+
+        self.assertEqual(
+            parent.markers[0],
+            ("marker", start, start + 0.1, "text", SystemResourceMonitor.TASK_CATEGORY),
+        )
+
+    @unittest.skipUnless(hasattr(os, "fork"), "Requires fork.")
+    def test_forked_child_forgets_monitor(self):
+        monitor = SystemResourceMonitor(poll_interval=0.1)
+        monitor.start()
+        pid = os.fork()
+        if pid == 0:
+            forgotten = SystemResourceMonitor.instance is None and monitor._pipe.closed
+            monitor._atexit_stop()
+            # Hold the lock as the parent's drain timer could have when forking.
+            monitor._pipe_lock.acquire()
+            monitor.stop()
+            os._exit(0 if forgotten else 1)
+        _, status = os.waitpid(pid, 0)
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0)
+        child_exit = time.monotonic()
+        time.sleep(0.5)
+        self.assertIs(SystemResourceMonitor.instance, monitor)
+        monitor.stop()
+        self.assertGreater(monitor.measurements[-1].end, child_exit)
+
     def test_partial_line(self):
         parent = SystemResourceMonitor(poll_interval=0.1)
         parent.start()
