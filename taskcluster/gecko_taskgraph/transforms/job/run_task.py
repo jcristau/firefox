@@ -223,15 +223,18 @@ def docker_worker_run_task(config, job, taskdesc):
     command.extend(run_command)
     worker["command"] = command
 
-    if run_task_bin == "run-task-hg":
-        profile_path = "/builds/worker/run-task-resource-usage.json"
-        worker["env"]["RUN_TASK_RESOURCE_USAGE"] = profile_path
-        worker["env"]["RUN_TASK_RESOURCE_USAGE_NAME"] = taskdesc["label"]
-        worker.setdefault("artifacts", []).append({
-            "name": RESOURCE_USAGE_ARTIFACT,
-            "path": profile_path,
-            "type": "file",
-        })
+    if run_task_bin == "run-task-git":
+        worker["env"]["RUN_TASK_STARTUP_HOOK"] = (
+            "/builds/worker/bin/run_task_resource_monitor.py"
+        )
+    profile_path = "/builds/worker/run-task-resource-usage.json"
+    worker["env"]["RUN_TASK_RESOURCE_USAGE"] = profile_path
+    worker["env"]["RUN_TASK_RESOURCE_USAGE_NAME"] = taskdesc["label"]
+    worker.setdefault("artifacts", []).append({
+        "name": RESOURCE_USAGE_ARTIFACT,
+        "path": profile_path,
+        "type": "file",
+    })
 
 
 @run_job_using(
@@ -267,37 +270,38 @@ def generic_worker_run_task(config, job, taskdesc):
         "file": "./run-task",
     })
 
-    if run_task_bin == "run-task-hg":
+    worker["mounts"].append({
+        "content": {
+            "url": script_url(config, "run_task_resource_monitor.py"),
+        },
+        "file": "./run_task_resource_monitor.py",
+    })
+    if run_task_bin == "run-task-git":
+        worker["env"]["RUN_TASK_STARTUP_HOOK"] = "run_task_resource_monitor.py"
+    worker["mounts"].append({
+        "content": {
+            "url": script_url(config, "resourcemonitor.py"),
+        },
+        "file": "./mozsystemmonitor/resourcemonitor.py",
+    })
+    for psutil_platform in psutil_platforms(job):
+        psutil_url, psutil_sha256 = PSUTIL_WHEELS[psutil_platform]
         worker["mounts"].append({
             "content": {
-                "url": script_url(config, "run_task_resource_monitor.py"),
+                "url": psutil_url,
+                "sha256": psutil_sha256,
             },
-            "file": "./run_task_resource_monitor.py",
+            "directory": f"./resource-monitor-deps/{psutil_platform}",
+            "format": "zip",
         })
-        worker["mounts"].append({
-            "content": {
-                "url": script_url(config, "resourcemonitor.py"),
-            },
-            "file": "./mozsystemmonitor/resourcemonitor.py",
-        })
-        for psutil_platform in psutil_platforms(job):
-            psutil_url, psutil_sha256 = PSUTIL_WHEELS[psutil_platform]
-            worker["mounts"].append({
-                "content": {
-                    "url": psutil_url,
-                    "sha256": psutil_sha256,
-                },
-                "directory": f"./resource-monitor-deps/{psutil_platform}",
-                "format": "zip",
-            })
-        profile_path = "run-task-resource-usage.json"
-        worker["env"]["RUN_TASK_RESOURCE_USAGE"] = profile_path
-        worker["env"]["RUN_TASK_RESOURCE_USAGE_NAME"] = taskdesc["label"]
-        worker.setdefault("artifacts", []).append({
-            "name": RESOURCE_USAGE_ARTIFACT,
-            "path": profile_path,
-            "type": "file",
-        })
+    profile_path = "run-task-resource-usage.json"
+    worker["env"]["RUN_TASK_RESOURCE_USAGE"] = profile_path
+    worker["env"]["RUN_TASK_RESOURCE_USAGE_NAME"] = taskdesc["label"]
+    worker.setdefault("artifacts", []).append({
+        "name": RESOURCE_USAGE_ARTIFACT,
+        "path": profile_path,
+        "type": "file",
+    })
 
     if (
         job.get("fetches")
