@@ -53,6 +53,9 @@ def resource_monitor_profile(command_context, output_dir=None, command_name="tes
     try:
         yield monitor
     finally:
+        if monitor.forwarding:
+            monitor.stop(upload_dir=output_dir)
+            return
         if output_dir:
             monitor.stop(upload_dir=output_dir)
             profile_path = os.path.join(output_dir, "profile_resource-usage.json")
