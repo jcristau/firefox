@@ -11,6 +11,7 @@ import sys
 import warnings
 
 import attr
+from mozsystemmonitor.resourcemonitor import SystemResourceMonitor
 from taskcluster.utils import fromNow
 from taskgraph.util.keyed_by import evaluate_keyed_by
 from taskgraph.util.treeherder import join_symbol
@@ -32,6 +33,16 @@ doc_base_path = os.path.join(GECKO, "taskcluster", "docs")
 
 
 verifications = VerificationSequence()
+
+
+def profiled_verifications(name, *args, **kwargs):
+    """Run the verifications of a generation phase, recording a marker covering
+    them in the resource usage profile."""
+    SystemResourceMonitor.begin_marker("Verify", name)
+    try:
+        verifications(name, *args, **kwargs)
+    finally:
+        SystemResourceMonitor.end_marker("Verify", name)
 
 
 @attr.s(frozen=True)
