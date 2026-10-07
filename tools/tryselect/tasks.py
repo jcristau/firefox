@@ -3,6 +3,7 @@
 # file, You can obtain one at http://mozilla.org/MPL/2.0/.
 
 
+import gc
 import os
 import re
 import shutil
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 from collections import defaultdict
+from contextlib import contextmanager
 
 import mozpack.path as mozpath
 import taskgraph
@@ -161,6 +163,19 @@ def write_profile(monitor):
         json.dump(monitor.as_profile(), f)
 
 
+@contextmanager
+def gc_disabled():
+    """Generating or loading the taskgraph creates millions of objects that
+    stay alive, making garbage collection slow and useless."""
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if enabled:
+            gc.enable()
+
+
 def cache_key(attr, params, disable_target_task_filter, target_tasks_method):
     key = attr
     if params and params["project"] not in ("autoland", "mozilla-central"):
@@ -254,7 +269,7 @@ def generate_tasks(
 
     invalidate(cache)
     if os.path.isfile(cache):
-        with open(cache) as fh:
+        with open(cache) as fh, gc_disabled():
             return add_chunk_patterns(TaskGraph.from_json(json.load(fh))[1])
 
     if not os.path.isdir(cache_dir):
@@ -297,8 +312,9 @@ def generate_tasks(
         # Cache both full_task_set and target_task_set regardless of whether or
         # not --full was requested. Caching is cheap and can potentially save a
         # lot of time.
-        tg_full = generate("full_task_set")
-        tg_target = generate("target_task_set")
+        with gc_disabled():
+            tg_full = generate("full_task_set")
+            tg_target = generate("target_task_set")
     finally:
         if monitor:
             monitor.stop()
