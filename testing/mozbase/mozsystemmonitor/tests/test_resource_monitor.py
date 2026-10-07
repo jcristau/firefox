@@ -6,6 +6,7 @@ import multiprocessing
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from unittest import mock
@@ -19,6 +20,7 @@ except ImportError:
     psutil = None
 
 from mozsystemmonitor.resourcemonitor import (
+    FORWARD_ENV,
     SystemResourceMonitor,
     SystemResourceUsage,
     _parse_hg_source_url,
@@ -33,6 +35,10 @@ UBSAN_LINES = [
     "    #1 0x7f42401b0a33 in clone misc/../sysdeps/unix/sysv/linux/x86_64/clone.S:100",
     f"SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior {UBSAN_FILE}:7106:33",
 ]
+
+# Monitors created by the tests shouldn't forward to the one running the tests
+# in automation.
+os.environ.pop(FORWARD_ENV, None)
 
 
 @unittest.skipIf(psutil is None, "Resource monitor requires psutil.")
@@ -1451,6 +1457,101 @@ class TestLsanLeakFrameRewrite(unittest.TestCase):
         self.assertEqual(len(leaks), 1)
         _, _, data = leaks[0]
         self.assertNotIn("stack", data)
+
+
+@unittest.skipIf(psutil is None, "Resource monitor requires psutil.")
+class TestForwarding(unittest.TestCase):
+    def setUp(self):
+        fd, self.forward_path = tempfile.mkstemp()
+        os.close(fd)
+        self.addCleanup(os.unlink, self.forward_path)
+
+    def _child(self):
+        with mock.patch.dict(os.environ, {FORWARD_ENV: self.forward_path}):
+            return SystemResourceMonitor(poll_interval=0.1)
+
+    def test_forwarding(self):
+        parent = SystemResourceMonitor(poll_interval=0.1)
+        self.assertFalse(parent.forwarding)
+        parent.start()
+        parent.accept_forwarded(self.forward_path)
+
+        child = self._child()
+        self.assertTrue(child.forwarding)
+        child.start()
+        self.assertEqual(child.measurements, [])
+        child.record_event("event", data={"type": "Text", "text": "data"})
+        start = time.monotonic()
+        child.record_marker("marker", start, start + 0.1, "text")
+        with child.phase("phase"):
+            time.sleep(0.3)
+        child.forward_perfherder("suite", ["option"], "/upload")
+        child.stop()
+        parent.stop()
+
+        self.assertEqual(len(parent.events), 1)
+        self.assertEqual(
+            parent.events[0][1:], ("event", {"type": "Text", "text": "data"})
+        )
+        self.assertEqual(
+            parent.markers[0],
+            ("marker", start, start + 0.1, "text", SystemResourceMonitor.TASK_CATEGORY),
+        )
+        self.assertEqual(list(parent.phases), ["phase"])
+        self.assertEqual(len(parent.perfherder_requests), 1)
+        name, options, req_start, req_end, upload_dir = parent.perfherder_requests[0]
+        self.assertEqual((name, options, upload_dir), ("suite", ["option"], "/upload"))
+        self.assertEqual(req_start, child.start_time)
+
+        data = parent.perfherder_data(name, options, req_start, req_end)
+        self.assertEqual(data["framework"], {"name": "job_resource_usage"})
+        self.assertEqual(
+            [suite["name"] for suite in data["suites"]],
+            ["suite.overall", "suite.phase"],
+        )
+        self.assertEqual(data["suites"][0]["extraOptions"], ["option"])
+
+    def test_forwarded_phase_name_conflict(self):
+        monitor = SystemResourceMonitor(poll_interval=0.1)
+        monitor.start()
+        with monitor.phase("phase"):
+            pass
+        monitor._add_forwarded_phase("phase", 1.0, 2.0)
+        monitor._add_forwarded_phase("phase", 3.0, 4.0)
+        monitor.stop()
+        self.assertEqual(monitor.phases["phase (2)"], (1.0, 2.0))
+        self.assertEqual(monitor.phases["phase (3)"], (3.0, 4.0))
+
+    def test_partial_line(self):
+        parent = SystemResourceMonitor(poll_interval=0.1)
+        parent.start()
+        parent.accept_forwarded(self.forward_path)
+        with open(self.forward_path, "a") as fh:
+            fh.write('["event", "complete", 1.0, null]\n["event", "incompl')
+        parent._read_forwarded()
+        self.assertEqual(parent.events, [(1.0, "complete")])
+        with open(self.forward_path, "a") as fh:
+            fh.write('ete", 2.0, null]\n')
+        parent.stop()
+        self.assertEqual(parent.events, [(1.0, "complete"), (2.0, "incomplete")])
+
+    def test_perfherder_data_all_phases(self):
+        monitor = SystemResourceMonitor(poll_interval=0.1)
+        monitor.start()
+        with monitor.phase("phase1"):
+            time.sleep(0.3)
+        monitor.stop()
+
+        data = monitor.perfherder_data("suite", [])
+        self.assertEqual(
+            [suite["name"] for suite in data["suites"]],
+            ["suite.overall", "suite.phase1"],
+        )
+        overall = {s["name"] for s in data["suites"][0]["subtests"]}
+        self.assertLessEqual(
+            {"io_write_bytes", "io.read_bytes", "io_write_time", "io_read_time"},
+            overall,
+        )
 
 
 @pytest.mark.parametrize(
