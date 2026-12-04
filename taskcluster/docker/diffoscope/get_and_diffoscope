@@ -15,6 +15,8 @@ export PATH=/builds/worker/bin:$PATH
 # Until https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=879010 is
 # implemented, it's better to first manually extract the data.
 # Plus dmg files are not supported yet.
+# The member order is recorded separately, since it affects the compressed
+# size but doesn't survive extraction.
 
 RESOURCE_DIR=firefox
 case "$ORIG_URL" in
@@ -23,23 +25,25 @@ case "$ORIG_URL" in
 	curl -L "$NEW_URL" > b.zip
 	unzip -d a a.zip
 	unzip -d b b.zip
+	unzip -Z1 a.zip > a/archive-members.txt
+	unzip -Z1 b.zip > b/archive-members.txt
 	;;
 *.tar.zst)
-	curl -L "$ORIG_URL" | tar -C a --zstd -xf -
-	curl -L "$NEW_URL" | tar -C b --zstd -xf -
+	curl -L "$ORIG_URL" | tar -C a --zstd -xvf - > a/archive-members.txt
+	curl -L "$NEW_URL" | tar -C b --zstd -xvf - > b/archive-members.txt
 	;;
 *.tar.bz2)
-	curl -L "$ORIG_URL" | tar -C a -jxf -
-	curl -L "$NEW_URL" | tar -C b -jxf -
+	curl -L "$ORIG_URL" | tar -C a -jxvf - > a/archive-members.txt
+	curl -L "$NEW_URL" | tar -C b -jxvf - > b/archive-members.txt
 	;;
 *.tar.xz)
 	# Account for comparing with old bz2 format
-	curl -L "$ORIG_URL" | tar -C a -Jxf -
-	curl -L "$NEW_URL" | tar -C b -Jxf -
+	curl -L "$ORIG_URL" | tar -C a -Jxvf - > a/archive-members.txt
+	curl -L "$NEW_URL" | tar -C b -Jxvf - > b/archive-members.txt
 	;;
 *.tar.gz)
-	curl -L "$ORIG_URL" | tar -C a -zxf -
-	curl -L "$NEW_URL" | tar -C b -zxf -
+	curl -L "$ORIG_URL" | tar -C a -zxvf - > a/archive-members.txt
+	curl -L "$NEW_URL" | tar -C b -zxvf - > b/archive-members.txt
 	;;
 *.dmg)
 	for tool in lipo otool; do
